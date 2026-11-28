@@ -56,23 +56,28 @@ ff-gpu() {
    output="${input:h}/$(current_time)_${${input:t}%.*}.mp4"
 
     log "Encoding $input to ${output}..."
-    ffmpeg -hide_banner \
-        -loglevel "$log_level" \
-        -stats \
-        -init_hw_device vaapi=va:/dev/dri/renderD128 \
-        -hwaccel vaapi \
-        -hwaccel_device va \
-        -hwaccel_output_format vaapi \
-        -i "$input" \
-        -filter_hw_device va \
-       -vf 'scale_vaapi=format=p010' \
-        -c:v hevc_vaapi \
-        -profile:v main10 \
-        -rc_mode CQP \
-        -qp 22 \
-        -c:a aac \
-        -b:a 192k \
-        "$output"
+    # ffmpeg -hide_banner \
+    #     -loglevel "$log_level" \
+    #     -stats \
+    #     -init_hw_device vaapi=va:/dev/dri/renderD128 \
+    #     -hwaccel vaapi \
+    #     -hwaccel_device va \
+    #     -hwaccel_output_format vaapi \
+    #     -i "$input" \
+    #     -filter_hw_device va \
+    #    -vf 'scale_vaapi=format=p010' \
+    #     -c:v hevc_vaapi \
+    #     -profile:v main10 \
+    #     -rc_mode CQP \
+    #     -qp 22 \
+    #     -c:a aac \
+    #     -b:a 192k \
+    #     "$output"
+    ffmpeg -hide_banner -loglevel "$log_level" -stats \
+            -vaapi_device /dev/dri/renderD128 -i "$input" \
+            -vf 'format=nv12,hwupload' \
+	    -c:v hevc_vaapi -qp 24 -tag:v hvc1 \
+	    -c:a aac -b:a 192k -movflags +faststart "$output"
 
         alert "GPU Encode" "$output.mp4" "$?"
 }
@@ -86,7 +91,10 @@ ff-resolve() {
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            -v|--verbose) log_level="info"; shift ;;
+            -v|--verbose)
+                log_level="info"
+                shift
+                ;;
             -b|--bitrate)
                 bitrate="$2"
                 if [[ "$bitrate" =~ ^[0-9]+$ ]]; then bitrate="${bitrate}M"; fi
@@ -100,26 +108,23 @@ ff-resolve() {
     done
 
     if [[ -z "$input" ]]; then
-        err "Usage: ff-resolve [-b 70] input "
+        err "Usage: ff-resolve [-b 70] input"
         return 1
     fi
 
-    output="${input:h}/$(current_time)_${${input:t}%.*}.mov"
-    log "Converting $input to ${output}.mov (CPU MPEG-2)..."
+    local dir=$(dirname "$input")
+    local filename=$(basename "$input")
 
-    ffmpeg -hide_banner \
-        -loglevel "$log_level" \
-        -stats \
-        -i "$input" \
-        -c:v mpeg2video \
-        -q:v 1 \
-        -maxrate "$bitrate" \
-        -bufsize 20M \
-        -c:a pcm_s16le \
-        "${output}"
+    output="${dir}/$(current_time)_${filename%.*}.mov"
+
+    log "Converting $input to $output (ProRes 422 HQ for Editing)..."
+
+    ffmpeg -hide_banner -loglevel "$log_level" -stats -i "$input" \
+	    -c:v prores_ks -profile:v 3 -vendor apl0 -pix_fmt yuv422p10le \
+	    -c:a pcm_s16le "$output"
 
     local exit_status=$?
-    alert "CPU Resolve Convert" "$output.mov" "$exit_status"
+    alert "CPU Resolve Convert" "$output" "$exit_status"
 }
 
 ff-resolve-pro() {
@@ -153,11 +158,16 @@ ff-resolve-pro() {
     done
 
     if [[ -z "$input" ]]; then
-        err "Usage: ff-resolve-pro [-v] [-lb] input_file "
+        err "Usage: ff-resolve-pro [-v] [-hq] input_file"
         return 1
     fi
-    output="${input:h}/$(current_time)_${${input:t}%.*}.mov"
-    log "Converting $input to ${output} for DaVinci Resolve..."
+
+    local dir=$(dirname "$input")
+    local filename=$(basename "$input")
+
+    output="${dir}/$(current_time)_${filename%.*}.mov"
+
+    log "Converting $input to $output for DaVinci Resolve..."
     info "Profile: $profile"
 
     ffmpeg -hide_banner \
@@ -174,7 +184,7 @@ ff-resolve-pro() {
         "$output"
 
     local exit_status=$?
-    alert "Resolve Convert" "$output.mov" "$exit_status"
+    alert "Resolve Convert" "$output" "$exit_status"
 }
 
 ff-cpu() {
@@ -208,17 +218,10 @@ ff-cpu() {
 
        output="${input:h}/$(current_time)_${${input:t}%.*}.mp4"
 
-    log "Encoding $input to ${output} (CPU x264)..."
-    ffmpeg -hide_banner \
-    -loglevel "$log_level" \
-    -stats \
-    -i "$input" \
-    -c:v libx264 \
-    -crf 20 \
-    -preset slow \
-    -c:a aac \
-    -b:a 192k \
-    "$output"
+    log "Encoding $input to ${output} (CPU x265/HEVC)..."
+    ffmpeg -hide_banner -loglevel "$log_level" -stats -i "$input" \
+	    -c:v libx265 -crf 20 -preset medium -pix_fmt yuv420p -tag:v hvc1 \
+	    -c:a aac -b:a 192k -movflags +faststart "$output"
     local exit_status=$?
     alert "CPU Encode" "$output.mp4" "$exit_status"
 }
@@ -252,7 +255,10 @@ ff-mp3() {
         return 1
     fi
 
-    output="$(current_time)_${input%.*}.mp3"
+    local dir=$(dirname "$input")
+    local filename=$(basename "$input")
+
+    output="${dir}/$(current_time)_${filename%.*}.mp3"
     log "Extracting audio from $input to ${output}..."
     ffmpeg -hide_banner \
     -loglevel "$log_level" \
@@ -1129,3 +1135,29 @@ bak() {
     esac
 }
 # backup end##
+
+cmi() {
+    [ -f CMakeLists.txt ] || {
+        echo "CMakeLists.txt not found"
+        return 1
+    }
+
+    cmake -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$HOME/.local" &&
+    cmake --build build -j"$(nproc)" &&
+    cmake --install build
+}
+
+dns-toggle() {
+    local current
+    current=$(nmcli -g ipv4.dns con show "Wired connection 1")
+
+    if [[ "$current" == *"1.9.1.9"* ]]; then
+        sudo nmcli con mod "Wired connection 1" ipv4.dns "8.8.8.8 1.1.1.1"
+    else
+        sudo nmcli con mod "Wired connection 1" ipv4.dns "1.9.1.9 1.1.1.1"
+    fi
+
+    sudo nmcli con up "Wired connection 1"
+}

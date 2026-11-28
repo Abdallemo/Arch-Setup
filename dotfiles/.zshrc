@@ -67,3 +67,7 @@ export UV_CACHE_DIR="/games/uv-cache"
 
 # Added by Antigravity CLI installer
 export PATH="/home/abdallemo/.local/bin:$PATH"
+
+# >>> railway initialize >>>
+source "$HOME/.railway/env"
+# <<< railway initialize <<<
