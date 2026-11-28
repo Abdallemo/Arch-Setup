@@ -1,6 +1,10 @@
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="robbyrussell"
 
+# zsh-autosuggestions overrides
+# -- start
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#9399b2'
+# -- end
 
 plugins=(git fzf-tab)
 
