@@ -1159,5 +1159,5 @@ dns-toggle() {
         sudo nmcli con mod "Wired connection 1" ipv4.dns "1.9.1.9 1.1.1.1"
     fi
 
-    sudo nmcli con up "Wired connection 1"
+    sudo nmcli con up "Wired connection 1" && echo "DNS now: $(nmcli -g ipv4.dns con show "Wired connection 1")"
 }
